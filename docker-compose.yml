@@ -1,0 +1,27 @@
+# Phase 1: PostgreSQL 16 only (lightweight footprint for 8 GB RAM laptops).
+# Values are loaded automatically from the root `.env` file.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: shadoweye-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shadoweye}
+      POSTGRES_USER: ${POSTGRES_USER:-shadoweye_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    # Keep memory usage modest on developer laptops
+    mem_limit: 512m
+
+volumes:
+  postgres_data:
+    name: shadoweye_postgres_data

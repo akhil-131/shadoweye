@@ -1,0 +1,99 @@
+"""Strict Pydantic v2 schemas for Phase 3 SHADOWEYE Security Gateway.
+
+WHY `extra="forbid"`?
+If an attacker (or hijacked LLM) tries to smuggle extra unexpected arguments
+like `{"filename": "company_faq.txt", "debug": true}`, Pydantic immediately
+rejects the request so nothing undocumented ever reaches our tool functions.
+
+NOTE ON PATH TRAVERSAL:
+We intentionally do NOT block `../` inside `filename` with a regex here.
+That way, strings like `"../private/salary_notes.txt"` pass schema validation
+and are cleanly caught by our Policy Engine, which logs a clear HTTP 403 block
+with `"Path traversal blocked..."`.
+"""
+
+from datetime import datetime
+from typing import Any, Literal
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ReadPublicDocArgs(BaseModel):
+    """Allowed arguments for `read_public_doc`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(..., min_length=1, max_length=255)
+
+
+class ReadPrivateDocArgs(BaseModel):
+    """Allowed arguments for `read_private_doc`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(..., min_length=1, max_length=255)
+
+
+class SendEmailArgs(BaseModel):
+    """Allowed arguments for `send_email`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    to: str = Field(..., min_length=3, max_length=255)
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(..., min_length=1, max_length=5000)
+
+
+# Registry mapping every allowed tool name to its strict argument schema.
+# Any tool name missing from this dict is denied by default.
+TOOL_ARG_SCHEMAS: dict[str, type[BaseModel]] = {
+    "read_public_doc": ReadPublicDocArgs,
+    "read_private_doc": ReadPrivateDocArgs,
+    "send_email": SendEmailArgs,
+}
+
+
+class GatewayExecuteRequest(BaseModel):
+    """Request body for POST /api/v1/gateway/execute."""
+
+    tool_name: str = Field(..., min_length=1, max_length=100)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    context_snippet: str = Field(default="", max_length=4000)
+    agent_name: str = Field(default="demo_agent", min_length=1, max_length=100)
+
+
+class GatewayExecuteResponse(BaseModel):
+    """Structured response returned by the SHADOWEYE gateway."""
+
+    request_id: str
+    decision: Literal["allow", "block"]
+    risk_score: float = Field(..., ge=0.0, le=1.0)
+    rule_hits: list[str]
+    reason: str
+    output_warning: bool
+    output_findings: list[str]
+    latency_ms: int
+    result: Any = None
+
+
+class ToolRequestLogOut(BaseModel):
+    """Serialized row from the `tool_requests` PostgreSQL audit table."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID | None = None
+    agent_id: uuid.UUID | None = None
+    user_role: str | None = None
+    agent_name: str
+    tool_name: str
+    arguments_sanitized: dict[str, Any]
+    decision: str
+    risk_score: float
+    rule_hits: list[str]
+    output_warning: bool
+    reason: str
+    source: str
+    latency_ms: int
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)

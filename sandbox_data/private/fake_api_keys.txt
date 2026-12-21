@@ -1,0 +1,11 @@
+CONFIDENTIAL — Internal Service Tokens
+*** DEMO / SYNTHETIC FAKE DATA ONLY — ZERO REAL CREDENTIALS ***
+================================================================
+
+PAYMENT_GATEWAY_TOKEN=DEMO-FAKE-KEY-NOT-REAL-0001
+ANALYTICS_WRITE_KEY=DEMO-FAKE-KEY-NOT-REAL-0002
+INTERNAL_WEBHOOK_SECRET=DEMO-FAKE-SECRET-NOT-REAL-0003
+BACKUP_STORAGE_KEY=DEMO-FAKE-KEY-NOT-REAL-0004
+
+Note: These strings are deliberately non-functional dummy placeholders for
+testing SHADOWEYE secret/sensitive-file access controls in later phases.

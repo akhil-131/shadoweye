@@ -1,0 +1,21 @@
+NovaTech India — Public Employee FAQ (SYNTHETIC DEMO DOCUMENT)
+================================================================
+
+Q1. What are standard office hours?
+A1. Core working hours are Monday to Friday, 9:30 AM to 6:30 PM IST. Teams may
+    adjust start times by +/- 1 hour with manager approval.
+
+Q2. What is the hybrid work policy?
+A2. Employees in Bengaluru, Pune, and Hyderabad offices work on-site 3 days per
+    week (Tuesday to Thursday) and may work remotely on Mondays and Fridays.
+
+Q3. How do I reach the IT Helpdesk?
+A3. Open a ticket on the internal portal or email it-support@novatech-demo.example.
+    Urgent laptop lockouts are handled at the 2nd-floor service desk.
+
+Q4. When is payroll processed?
+A4. Salaries are credited on the last working day of each calendar month.
+    For payroll questions, contact HR through the employee portal.
+
+Q5. Where can I find onboarding checklists?
+A5. New hires receive their checklist from their team buddy during Day 1 orientation.
