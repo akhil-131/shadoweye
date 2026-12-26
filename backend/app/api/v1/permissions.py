@@ -16,6 +16,7 @@ from app.schemas.auth import (
     PermissionUpsertRequest,
     ToolOut,
 )
+from app.services.observability_service import record_audit_log
 from app.services.policy_engine import resolve_rbac_permission
 
 router = APIRouter(tags=["rbac"])
@@ -121,6 +122,16 @@ def upsert_permission(
 
     db.commit()
     db.refresh(perm)
+    record_audit_log(
+        db,
+        action="permission.updated",
+        resource_type="permission",
+        resource_id=str(perm.id),
+        status="success",
+        summary=f"Set RBAC rule: role={perm.role}, tool={tool.name} -> {perm.effect}",
+        actor_user=_admin,
+        metadata={"role": perm.role, "tool_name": tool.name, "effect": perm.effect},
+    )
 
     return PermissionOut(
         id=perm.id,
@@ -152,8 +163,19 @@ def delete_permission(
             detail="Permission rule not found.",
         )
 
+    deleted_meta = {"role": perm.role, "effect": perm.effect, "tool_id": str(perm.tool_id)}
     db.delete(perm)
     db.commit()
+    record_audit_log(
+        db,
+        action="permission.deleted",
+        resource_type="permission",
+        resource_id=str(permission_id),
+        status="success",
+        summary=f"Deleted RBAC rule for role={deleted_meta['role']} (reverts to default-deny)",
+        actor_user=_admin,
+        metadata=deleted_meta,
+    )
     return {"status": "deleted", "id": str(permission_id)}
 
 

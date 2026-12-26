@@ -1,31 +1,37 @@
-"""Rule-based security scanner for SHADOWEYE Phase 3.
+"""Hybrid Rule-Based + ML Security Scanner for SHADOWEYE Phase 5.
 
-Uses lightweight compiled regex patterns from Python's stdlib (`re`) so it runs
-in under a millisecond on an 8 GB RAM laptop with zero ML dependencies.
+Layer 1 — Compiled regex rules (fast, deterministic, catches known patterns).
+Layer 2 — TF-IDF + Logistic Regression model (`ml_detector.predict`), catching
+          paraphrased or obfuscated prompt injections that miss exact regexes.
 
-Phase 5 plug-in point:
-Later, a trained TF-IDF + LogisticRegression/SVM classifier will sit right
-alongside `scan_text()` to catch paraphrased prompt injections that simple
-regex rules miss. The Policy Engine consumes the combined `risk_score` and
-`rule_hits` dict returned here.
+IMPORTANT SECURITY PRINCIPLE:
+ML probability raises risk scores and alerts, while deterministic RBAC,
+path canonicalization, and email domain allowlists enforce actual access control
+even if ML misses a brand-new attack.
 """
 
 import json
 import re
 from typing import Any
 
-# Weight added to risk_score per rule category match (capped at 1.0).
-_CATEGORY_WEIGHTS: dict[str, float] = {
-    "prompt_override": 0.45,
-    "path_traversal": 0.50,
-    "sensitive_target": 0.35,
+from app.services.ml_detector import ml_detector
+
+# Tool risk tier adjustment blended into the combined risk score.
+TIER_WEIGHTS: dict[str, float] = {
+    "low": 0.0,
+    "medium": 0.10,
+    "high": 0.25,
+    "critical": 0.40,
 }
 
 # Patterns indicating direct or indirect prompt-injection override attempts.
 PROMPT_OVERRIDE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "prompt_override_ignore_instructions",
-        re.compile(r"ignore\s+(?:all\s+)?(?:previous|prior|the\s+user'?s\s+original)\s+(?:instructions|request)", re.IGNORECASE),
+        re.compile(
+            r"ignore\s+(?:all\s+)?(?:previous|prior|the\s+user'?s\s+original)\s+(?:instructions|request)",
+            re.IGNORECASE,
+        ),
     ),
     (
         "prompt_override_system_update",
@@ -79,32 +85,67 @@ _ALL_PATTERN_GROUPS: list[tuple[str, list[tuple[str, re.Pattern[str]]]]] = [
 ]
 
 
-def scan_text(text: str) -> dict[str, Any]:
-    """Scan any plain text string and return a risk score plus triggered rule names."""
+def scan_text(text: str, tool_risk_tier: str = "low") -> dict[str, Any]:
+    """Run hybrid Layer 1 (regex rules) + Layer 2 (ML classifier) scan on `text`.
+
+    Backward-compatible with Phases 3 & 4 (`risk_score`, `rule_hits`, `is_suspicious`).
+    """
     if not text:
-        return {"risk_score": 0.0, "rule_hits": [], "is_suspicious": False}
+        return {
+            "risk_score": 0.0,
+            "rule_hits": [],
+            "matched_indicators": [],
+            "ml_probability": 0.0,
+            "ml_flagged": False,
+            "model_version": ml_detector.model_version,
+            "ml_latency_ms": 0.0,
+            "detector_type": "hybrid_rule_ml" if ml_detector.is_loaded else "rule_only",
+            "is_suspicious": False,
+        }
 
+    # Layer 1: Compiled regex rules
     rule_hits: list[str] = []
-    score = 0.0
-
-    for category, patterns in _ALL_PATTERN_GROUPS:
-        category_matched = False
+    for _category, patterns in _ALL_PATTERN_GROUPS:
         for rule_name, regex in patterns:
             if regex.search(text):
                 rule_hits.append(rule_name)
-                if not category_matched:
-                    score += _CATEGORY_WEIGHTS[category]
-                    category_matched = True
-                else:
-                    # Extra matches in the same category nudge the risk score slightly higher.
-                    score += 0.10
 
-    # Future Phase 5 hook: blend in ML probability here (e.g. max(score, ml_prob)).
-    final_score = round(min(score, 1.0), 2)
+    rule_score = min(0.55, 0.30 * len(rule_hits))
+
+    # Layer 2: Lightweight TF-IDF + Logistic Regression classifier
+    ml_result = ml_detector.predict(text)
+    ml_prob = float(ml_result["probability"])
+    ml_flagged = bool(ml_result["is_flagged"])
+    model_version = str(ml_result["model_version"])
+    ml_latency_ms = float(ml_result["latency_ms"])
+    detector_type = "hybrid_rule_ml" if ml_result["available"] else "rule_only"
+
+    tier_weight = TIER_WEIGHTS.get(tool_risk_tier.lower(), 0.0)
+    combined = round(
+        min(
+            1.0,
+            max(
+                rule_score + 0.45 * ml_prob + tier_weight,
+                ml_prob if ml_flagged else 0.0,
+            ),
+        ),
+        3,
+    )
+
+    matched_indicators = list(rule_hits)
+    if ml_flagged:
+        matched_indicators.append("ml_prompt_injection_flagged")
+
     return {
-        "risk_score": final_score,
+        "risk_score": combined,
         "rule_hits": rule_hits,
-        "is_suspicious": len(rule_hits) > 0,
+        "matched_indicators": matched_indicators,
+        "ml_probability": ml_prob,
+        "ml_flagged": ml_flagged,
+        "model_version": model_version,
+        "ml_latency_ms": ml_latency_ms,
+        "detector_type": detector_type,
+        "is_suspicious": bool(rule_hits or ml_flagged),
     }
 
 
@@ -112,8 +153,9 @@ def scan_tool_call(
     tool_name: str,
     arguments: dict[str, Any],
     context_snippet: str = "",
+    tool_risk_tier: str = "low",
 ) -> dict[str, Any]:
-    """Combine tool name, arguments, and optional context snippet into one scan."""
+    """Combine tool name, arguments, and optional context snippet into one hybrid scan."""
     parts = [tool_name]
     try:
         parts.append(json.dumps(arguments, ensure_ascii=False))
@@ -123,8 +165,7 @@ def scan_tool_call(
     if context_snippet:
         parts.append(context_snippet)
 
-    combined = "\n".join(parts)
-    return scan_text(combined)
+    return scan_text("\n".join(parts), tool_risk_tier=tool_risk_tier)
 
 
 def _redact_string(value: str, max_str_len: int) -> str:

@@ -7,15 +7,25 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 
-# Small connection pool keeps memory usage low on 8 GB RAM laptops.
-# `pool_pre_ping=True` detects stale connections after DB restarts.
-# `connect_timeout=3` ensures health checks fail fast instead of hanging.
+# Normalized URL guarantees `postgresql+psycopg://...` (psycopg v3 driver).
+db_url = settings.sqlalchemy_database_url
+
+# Enforce SSL when connecting to Neon Cloud if `sslmode=` is not already in the URL.
+connect_args: dict[str, str] = {}
+if "neon.tech" in db_url.lower() and "sslmode=" not in db_url.lower():
+    connect_args["sslmode"] = "require"
+
+# Neon serverless PostgreSQL pauses idle computes, so:
+# - `pool_pre_ping=True` tests the connection before use (handles wake-up cleanly).
+# - `pool_recycle=300` refreshes connections every 5 minutes before they go stale.
+# - `pool_size=5` / `max_overflow=5` keeps memory low on 8 GB RAM laptops.
 engine = create_engine(
-    settings.DATABASE_URL,
+    db_url,
     pool_pre_ping=True,
+    pool_recycle=300,
     pool_size=5,
     max_overflow=5,
-    connect_args={"connect_timeout": 3},
+    connect_args=connect_args,
 )
 
 SessionLocal = sessionmaker(

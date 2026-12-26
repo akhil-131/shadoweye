@@ -1,6 +1,6 @@
 """Phase 4 authentication endpoints: register, login, and current user profile."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,6 +10,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.db.models.auth import User
 from app.db.session import get_db
 from app.schemas.auth import LoginRequest, LoginResponse, RegisterRequest, UserOut
+from app.services.observability_service import record_audit_log
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -27,6 +28,7 @@ def _normalize_email(email: str) -> str:
 )
 def register_user(
     payload: RegisterRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> User:
     """Create a user account. Self-elevation is blocked (`role` is forced to 'viewer')."""
@@ -54,6 +56,17 @@ def register_user(
     db.add(user)
     db.commit()
     db.refresh(user)
+    record_audit_log(
+        db,
+        action="auth.register",
+        resource_type="user",
+        resource_id=str(user.id),
+        status="success",
+        summary=f"Registered viewer account {user.email}",
+        actor_user=user,
+        metadata={"assigned_role": user.role},
+        ip_address=request.client.host if request.client else None,
+    )
     return user
 
 
@@ -64,14 +77,27 @@ def register_user(
 )
 def login_user(
     payload: LoginRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
     """Verify Argon2 password hash and issue a signed JWT."""
     email = _normalize_email(payload.email)
+    client_ip = request.client.host if request.client else None
     user = db.scalar(select(User).where(User.email == email))
 
     # Generic message prevents user-enumeration attacks.
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+        record_audit_log(
+            db,
+            action="auth.login_failed",
+            resource_type="user",
+            resource_id=str(user.id) if user is not None else None,
+            status="denied",
+            summary=f"Failed login attempt for {email}",
+            actor_email=email,
+            actor_role=user.role if user is not None else None,
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -88,6 +114,17 @@ def login_user(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
+
+    record_audit_log(
+        db,
+        action="auth.login_success",
+        resource_type="user",
+        resource_id=str(user.id),
+        status="success",
+        summary=f"User {user.email} ({user.role}) signed in",
+        actor_user=user,
+        ip_address=client_ip,
+    )
 
     return LoginResponse(
         access_token=token,

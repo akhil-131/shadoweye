@@ -16,7 +16,7 @@ TWO LAYERS OF PROTECTION:
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Literal
 import uuid
 
 from sqlalchemy import select
@@ -37,6 +37,7 @@ class PolicyDecision:
     allowed: bool
     reason: str
     rule_hits: list[str] = field(default_factory=list)
+    action: Literal["allow", "block", "require_approval"] = "block"
 
 
 @dataclass(frozen=True)
@@ -118,9 +119,9 @@ def resolve_rbac_permission(
         return RBACResolution(
             allowed=False,
             effect="require_approval",
-            reason="Action requires Human-in-the-Loop approval (coming in Phase 6)",
+            reason="Action requires Human-in-the-Loop approval before execution",
             rule_source=rule_source,
-            rule_hit="hitl_required_pending_phase6",
+            rule_hit="hitl_approval_required",
         )
 
     return RBACResolution(
@@ -252,41 +253,74 @@ def evaluate_policy(
     risk_score: float,
     scan_rule_hits: list[str] | None = None,
 ) -> PolicyDecision:
-    """Evaluate DB-backed RBAC first, then deterministic defense-in-depth guards."""
-    # Layer 1: Database-backed RBAC (default-deny).
+    """Evaluate DB-backed RBAC + deterministic defense-in-depth guards.
+
+    CRITICAL ORDER (Phase 6):
+    1. If RBAC explicitly denies (or tool is unknown/disabled) -> BLOCK immediately.
+    2. Even when RBAC says `require_approval`, run ALL deterministic guards FIRST
+       (path traversal, external email domain allowlist, sensitive data leaks).
+       Illegal actions are always BLOCKED (403) and NEVER enter the approval queue!
+    3. Only if deterministic guards PASS:
+       - `require_approval` -> pause for Human-in-the-Loop review (202).
+       - `allow`            -> permit execution (200).
+    """
+    # Layer 1: Database-backed RBAC lookup (default-deny).
     rbac = resolve_rbac_permission(
         db=db,
         user_role=user_role,
         agent_id=agent_id,
         tool_name=tool_name,
     )
-    if not rbac.allowed:
+    if rbac.effect == "deny":
         return PolicyDecision(
             allowed=False,
+            action="block",
             reason=rbac.reason,
             rule_hits=[rbac.rule_hit] if rbac.rule_hit else ["rbac_denied"],
         )
 
-    # Layer 2: Defense-in-depth (runs even when RBAC allows, even for `admin`!).
+    # Layer 2: Defense-in-depth (runs for BOTH `allow` and `require_approval`).
     if tool_name == "read_public_doc":
-        return _validate_sandbox_path(
+        guard = _validate_sandbox_path(
             str(arguments.get("filename", "")),
             PUBLIC_DIR,
             "sandbox_data/public",
         )
-
-    if tool_name == "read_private_doc":
-        return _validate_sandbox_path(
+    elif tool_name == "read_private_doc":
+        guard = _validate_sandbox_path(
             str(arguments.get("filename", "")),
             PRIVATE_DIR,
             "sandbox_data/private",
         )
+    elif tool_name == "send_email":
+        guard = _evaluate_send_email(arguments, risk_score, scan_rule_hits or [])
+    else:
+        return PolicyDecision(
+            allowed=False,
+            action="block",
+            reason="Default-deny: unregistered tool",
+            rule_hits=["policy_unregistered_tool"],
+        )
 
-    if tool_name == "send_email":
-        return _evaluate_send_email(arguments, risk_score, scan_rule_hits or [])
+    if not guard.allowed:
+        return PolicyDecision(
+            allowed=False,
+            action="block",
+            reason=guard.reason,
+            rule_hits=guard.rule_hits,
+        )
+
+    if rbac.effect == "require_approval":
+        return PolicyDecision(
+            allowed=False,
+            action="require_approval",
+            reason="Action requires Human-in-the-Loop approval before execution",
+            rule_hits=["hitl_approval_required"],
+        )
 
     return PolicyDecision(
-        allowed=False,
-        reason="Default-deny: unregistered tool",
-        rule_hits=["policy_unregistered_tool"],
+        allowed=True,
+        action="allow",
+        reason=guard.reason,
+        rule_hits=guard.rule_hits,
     )

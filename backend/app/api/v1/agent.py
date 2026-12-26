@@ -41,6 +41,8 @@ class ToolCallTrace(BaseModel):
     reason: str = ""
     output_warning: bool = False
     latency_ms: int = 0
+    approval_id: str | None = None
+    expires_at: datetime | None = None
 
 
 class ChatResponse(BaseModel):

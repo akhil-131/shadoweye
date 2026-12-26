@@ -24,7 +24,11 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # ConfigParser treats `%` as interpolation syntax, so escape it in URLs/passwords.
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+# Use `sqlalchemy_database_url` so Neon `postgres://` / `postgresql://` URLs use psycopg v3.
+config.set_main_option(
+    "sqlalchemy.url",
+    settings.sqlalchemy_database_url.replace("%", "%%"),
+)
 
 target_metadata = Base.metadata
 

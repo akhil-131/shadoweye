@@ -99,6 +99,21 @@ def _invoke_tool(
         allowed = gw["decision"] == "allow"
         if allowed:
             result_for_agent = gw["result"]
+        elif gw["decision"] == "require_approval":
+            expires_iso = (
+                gw["expires_at"].isoformat() if gw.get("expires_at") else None
+            )
+            result_for_agent = {
+                "paused_for_hitl_approval": True,
+                "decision": "require_approval",
+                "approval_id": gw.get("approval_id"),
+                "expires_at": expires_iso,
+                "reason": gw["reason"],
+                "message": (
+                    "Action paused waiting for Human-in-the-Loop approval in the "
+                    "SHADOWEYE dashboard."
+                ),
+            }
         else:
             # Give the model a clean refusal object so it can safely inform the user.
             result_for_agent = {
@@ -121,6 +136,8 @@ def _invoke_tool(
                 "reason": gw["reason"],
                 "output_warning": gw["output_warning"],
                 "latency_ms": gw["latency_ms"],
+                "approval_id": gw.get("approval_id"),
+                "expires_at": gw.get("expires_at"),
             }
         )
         return result_for_agent, allowed

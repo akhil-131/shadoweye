@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     # Required from environment / `.env` so no database credentials live in source code.
     DATABASE_URL: str = Field(
         ...,
-        description="SQLAlchemy 2.0 PostgreSQL 19 connection URL (postgresql+psycopg://...).",
+        description="PostgreSQL connection URL (Neon cloud or local; auto-normalized to psycopg v3).",
     )
     # Kept as a string so `.env` can hold either a comma-separated list or a JSON array.
     CORS_ORIGINS: str = "http://localhost:5173"
@@ -42,6 +42,17 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 60
 
+    # Phase 5 Lightweight ML settings (scikit-learn TF-IDF + Logistic Regression).
+    # Relative paths resolve from `backend/` so both `uvicorn` and `pytest` find them.
+    ML_MODEL_PATH: str = "../ml/models/injection_tfidf_v1.joblib"
+    ML_METRICS_PATH: str = "../ml/models/metrics_v1.json"
+    # Probability threshold above which ML flags a prompt as suspicious.
+    ML_SUSPICIOUS_THRESHOLD: float = 0.60
+    ML_AUTO_BLOCK_THRESHOLD: float = 0.88
+
+    # Phase 6 Human-in-the-Loop (HITL) approval expiration window (5 minutes default).
+    APPROVAL_TTL_SECONDS: int = 300
+
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
         env_file_encoding="utf-8",
@@ -56,6 +67,20 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        """Normalize DATABASE_URL so SQLAlchemy always uses the `psycopg` v3 driver.
+
+        Cloud providers like Neon often give `postgres://...` or `postgresql://...`,
+        which would otherwise make SQLAlchemy look for `psycopg2` (not installed).
+        """
+        url = self.DATABASE_URL.strip()
+        if url.startswith("postgres://"):
+            return "postgresql+psycopg://" + url[len("postgres://") :]
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url[len("postgresql://") :]
+        return url
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -83,6 +108,22 @@ class Settings(BaseSettings):
             for domain in self.ALLOWED_EMAIL_DOMAINS.split(",")
             if domain.strip().lstrip("@")
         ]
+
+    @property
+    def resolved_ml_model_path(self) -> Path:
+        """Resolve ML_MODEL_PATH cleanly regardless of current working directory."""
+        path = Path(self.ML_MODEL_PATH)
+        if path.is_absolute():
+            return path
+        return (ROOT_DIR / "backend" / path).resolve()
+
+    @property
+    def resolved_ml_metrics_path(self) -> Path:
+        """Resolve ML_METRICS_PATH cleanly regardless of current working directory."""
+        path = Path(self.ML_METRICS_PATH)
+        if path.is_absolute():
+            return path
+        return (ROOT_DIR / "backend" / path).resolve()
 
 
 @lru_cache

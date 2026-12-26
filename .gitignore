@@ -1,7 +1,9 @@
-# Environment & secrets
+# Environment & secrets (NEVER commit real credentials)
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
 # Python
 __pycache__/
@@ -14,19 +16,31 @@ env/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
 
 # Node / Frontend
 node_modules/
 dist/
 dist-ssr/
 *.local
+*.tsbuildinfo
+npm-debug.log*
 
-# ML artifacts
+# ML generated artifacts (rebuilt via `python ml/build_dataset.py` & `python ml/train.py`)
+ml/data/*.csv
 *.joblib
 *.pkl
 *.pickle
 *.onnx
 *.pt
+
+# Logs & temporary files
+*.log
+logs/
+tmp/
+*.tmp
 
 # IDE / OS
 .vscode/

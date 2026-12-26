@@ -11,6 +11,7 @@ from app.core.security import generate_agent_api_key
 from app.db.models.auth import Agent, User
 from app.db.session import get_db
 from app.schemas.auth import AgentCreatedResponse, AgentCreateRequest, AgentOut
+from app.services.observability_service import record_audit_log
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -39,6 +40,18 @@ def register_agent(
     db.add(agent)
     db.commit()
     db.refresh(agent)
+    # Never log the raw `se_...` API key — only the safe prefix!
+    record_audit_log(
+        db,
+        action="agent.created",
+        resource_type="agent",
+        resource_id=str(agent.id),
+        status="success",
+        summary=f"Created agent '{agent.name}' (prefix {agent.api_key_prefix}...)",
+        actor_user=current_user,
+        actor_agent_id=agent.id,
+        metadata={"agent_name": agent.name, "api_key_prefix": agent.api_key_prefix},
+    )
 
     return AgentCreatedResponse(
         id=agent.id,
@@ -96,4 +109,15 @@ def revoke_agent(
     agent.is_active = False
     db.commit()
     db.refresh(agent)
+    record_audit_log(
+        db,
+        action="agent.revoked",
+        resource_type="agent",
+        resource_id=str(agent.id),
+        status="success",
+        summary=f"Revoked agent '{agent.name}'",
+        actor_user=current_user,
+        actor_agent_id=agent.id,
+        metadata={"agent_name": agent.name},
+    )
     return agent

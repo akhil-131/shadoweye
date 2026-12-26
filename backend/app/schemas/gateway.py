@@ -61,19 +61,26 @@ class GatewayExecuteRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     context_snippet: str = Field(default="", max_length=4000)
     agent_name: str = Field(default="demo_agent", min_length=1, max_length=100)
+    # Phase 6 optional HITL approval token fields for resuming a paused action.
+    approval_id: uuid.UUID | None = None
+    approval_token: str | None = None
 
 
 class GatewayExecuteResponse(BaseModel):
     """Structured response returned by the SHADOWEYE gateway."""
 
     request_id: str
-    decision: Literal["allow", "block"]
+    decision: Literal["allow", "block", "require_approval"]
     risk_score: float = Field(..., ge=0.0, le=1.0)
     rule_hits: list[str]
     reason: str
     output_warning: bool
     output_findings: list[str]
     latency_ms: int
+    ml_probability: float = Field(default=0.0, ge=0.0, le=1.0)
+    model_version: str = "unavailable"
+    approval_id: str | None = None
+    expires_at: datetime | None = None
     result: Any = None
 
 
@@ -89,11 +96,53 @@ class ToolRequestLogOut(BaseModel):
     arguments_sanitized: dict[str, Any]
     decision: str
     risk_score: float
+    ml_probability: float | None = None
     rule_hits: list[str]
     output_warning: bool
     reason: str
     source: str
     latency_ms: int
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class GatewayAnalyzeRequest(BaseModel):
+    """Request body for POST /api/v1/gateway/analyze (dry-run hybrid scan)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(..., min_length=1, max_length=5000)
+    save_log: bool = False
+
+
+class GatewayAnalyzeResponse(BaseModel):
+    """Response returned by POST /api/v1/gateway/analyze."""
+
+    is_suspicious: bool
+    combined_risk_score: float = Field(..., ge=0.0, le=1.0)
+    ml_probability: float = Field(..., ge=0.0, le=1.0)
+    ml_flagged: bool
+    model_version: str
+    rule_hits: list[str]
+    ml_latency_ms: float
+    explanation: str
+
+
+class ThreatDetectionOut(BaseModel):
+    """Serialized row from the `threat_detections` table."""
+
+    id: uuid.UUID
+    tool_request_id: uuid.UUID | None
+    user_id: uuid.UUID | None
+    scan_stage: str
+    detector_type: str
+    model_version: str
+    is_flagged: bool
+    ml_probability: float
+    combined_risk_score: float
+    matched_indicators: list[str]
+    inference_latency_ms: float
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
